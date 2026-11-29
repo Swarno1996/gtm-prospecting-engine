@@ -124,7 +124,8 @@ const STATUS_MAP = {
   wrong_number: 'wrong_number', falsche_nummer: 'wrong_number',
   dnc: 'do_not_call', sperre: 'do_not_call',
 };
-const b = $input.first().json.body || {};
+// Read the webhook by name: the Config node in between replaces the item it passes on.
+const b = $('Dialfire webhook').first().json.body || {};
 const status = String(b.$status || b.status || '').toLowerCase();
 const outcome = STATUS_MAP[status];
 if (!b.crm_contact_id || !outcome) {

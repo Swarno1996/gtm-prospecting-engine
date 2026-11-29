@@ -12,6 +12,25 @@ Langdock connects to the engine in both directions.
 | L2 Call prep on demand | Form Trigger | A form any SDR can use without touching the CRM | `GET /call-brief` |
 | L3 Call notes triage | Webhook Trigger | Agent classifies free text call notes into an outcome, with a confidence gate before any CRM write | `POST /call-outcome` |
 
+```mermaid
+flowchart LR
+    subgraph L1["L1 weekly summary"]
+      a1(["Schedule"]) --> a2["POST /prospect"] --> a3>"Agent: update for the sales lead"] --> a4["Email"]
+    end
+    subgraph L2["L2 call prep"]
+      b1(["SDR form"]) --> b2["GET /call-brief"] --> b3["Answer in the form"]
+    end
+    subgraph L3["L3 call notes triage"]
+      c1(["Webhook"]) --> c2>"Agent: outcome + confidence"] --> c3{"confidence high?"}
+      c3 -->|yes| c4["POST /call-outcome"]
+      c3 -->|no| c5["Ask the SDR"]
+    end
+    E[("Engine<br/>validates every write")]
+    a2 -.-> E
+    b2 -.-> E
+    c4 -.-> E
+```
+
 The split is deliberate: numbers come from code, the model only writes or classifies text, and nothing the model produces reaches the CRM without passing the engine's validation (`call_outcome.run` rejects unknown outcomes and malformed callback times).
 
 ## Files
