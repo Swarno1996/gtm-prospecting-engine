@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/thirteen-locks.jpg" alt="The thirteen locks: the order of checks in a prospecting run drawn as a hand-inked canal. Nine free gates come first; the water turns red at gate ten, the waterfall reveal, where credits are spent; skipped accounts leave by spillways into a skip pond where every skip is logged and none is charged" width="100%" />
+</p>
+
 # GTM prospecting engine
 
 Outbound prospecting as Python code, orchestrated from n8n or Langdock. An account list goes in. Scored accounts, deduplicated CRM records, enriched contacts, SDR call tasks, a loaded dialer and call outcomes written back to the CRM come out.
@@ -25,6 +29,26 @@ flowchart LR
     E --> H[HubSpot]
     E --> P[Cognism, Lusha, Clay]
     E --> DF[Dialfire]
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant N as n8n (schedule)
+    participant E as Engine (gtm serve)
+    participant P as Cognism, Lusha
+    participant H as HubSpot
+    participant D as Dialfire
+    N->>E: POST /prospect
+    E->>H: company by domain, then name
+    E->>P: people preview (free)
+    E->>P: reveal (credits, waterfall)
+    E->>H: company, contacts, SDR call tasks
+    E->>D: load tier A contacts
+    E-->>N: run summary, ALERT if nothing created
+    D->>N: webhook: call result
+    N->>E: POST /call-outcome (contract checked)
+    E->>H: close task, note, next step
 ```
 
 The engine holds the logic and is tested. n8n and Langdock are two ways to run it on a schedule, react to webhooks and alert people, so a RevOps team can see and change the orchestration without touching the code.
@@ -96,6 +120,21 @@ The fixtures are built so that every branch fires once. Each line above is a cas
 
 ### Call outcomes
 
+```mermaid
+stateDiagram-v2
+    [*] --> CallTask: contact created with a call task
+    CallTask --> MeetingBooked: meeting_booked
+    CallTask --> Unqualified: not_interested
+    CallTask --> CallTask: no_answer (retry next business day, max 3)
+    CallTask --> CallTask: callback (task at the asked time)
+    CallTask --> FindNumber: wrong_number (phone cleared)
+    CallTask --> Suppressed: do_not_call (phone cleared, email suppressed)
+    CallTask --> Attempted: third no_answer
+    MeetingBooked --> [*]
+    Unqualified --> [*]
+    Suppressed --> [*]
+```
+
 | Outcome | What the CRM gets |
 |---|---|
 | `meeting_booked` | Task closed, lead status OPEN_DEAL, high priority prep task for the meeting |
@@ -160,9 +199,9 @@ Each system is switched on separately in `.env` (see `.env.example`), so you can
 | Clay | `gtm/providers/clay.py`, webhook push and export read | Clay has no public table API, the webhook source is the supported way in |
 | Dialfire | `gtm/dialer/dialfire.py`, create contact in a campaign task | Written against the Dialfire support docs |
 | Langdock | `gtm/llm.py`, OpenAI compatible completion API | Written against the Langdock API docs |
-| n8n | `n8n/*.json` | Graph and Code node logic tested; import into a live n8n instance not yet done from this repo |
+| n8n | `n8n/*.json` | Graph and Code node logic tested; workflows 01, 02 and 03 imported and run in n8n 2.49.8 against the engine (`tests/e2e_n8n.py`) |
 
-The honest state: the engine, all seven flows, the HTTP server and the mock adapters are tested end to end (`pytest`, 31 tests, also run in CI). The tests also check every n8n workflow graph and execute the JavaScript of each n8n Code node. The live adapters follow each vendor's published API but have not been exercised against paid accounts from this repo. Run `--dry-run` and a sandbox first.
+The honest state: the engine, all seven flows, the HTTP server and the mock adapters are tested end to end (`pytest`, 31 tests, also run in CI). The tests also check every n8n workflow graph and execute the JavaScript of each n8n Code node. `tests/e2e_n8n.py` goes one step further: it starts the engine, imports workflows 01 to 03 into a real n8n (2.49.8), runs them and checks what reached the engine: a first prospecting run creates contacts, a second run creates nothing and raises the ALERT, a Dialfire `nicht_erreicht` closes the task and schedules the retry, the digest reports the funnel. That run found a bug the unit tests could not see: in workflow 02 the Config node replaced the webhook item, so the mapping code read an empty body and rejected every call. Fixed by reading the webhook by name, with a regression test. The live adapters follow each vendor's published API but have not been exercised against paid accounts from this repo. Run `--dry-run` and a sandbox first.
 
 To bring your own accounts, pass `--source your_list.csv` with the columns `domain,name,industry,employees,country,city,signals`, where signals look like `hiring_sales:2026-11-01:3 open SDR roles|funding:2026-10-12:Series B`.
 
@@ -190,9 +229,12 @@ gtm/
 n8n/         four workflow exports and setup notes
 langdock/    workflow build specs and Agent instructions
 scripts/     build_n8n.py generates the n8n exports
-tests/       unit, pipeline, call flow, server and n8n tests
+tests/       unit, pipeline, call flow, server and n8n tests; e2e_n8n.py runs the workflows in a real n8n
+docs/        ARCHITECTURE.md, the plate and its source
 ```
 
-Related: [gtm-actions-practice](https://github.com/Swarno1996/gtm-actions-practice) is the inbound counterpart, a lead scoring pipeline on a GitHub Actions cron.
+Related: [gtm-actions-practice](https://github.com/Swarno1996/gtm-actions-practice) is the inbound counterpart, a lead scoring pipeline on a GitHub Actions cron. [GTM-Atlas](https://github.com/Swarno1996/GTM-Atlas) turns the patterns of this engine (CRM guard, signal decay, waterfall, call outcome contract) into rules and n8n flows that anyone can reuse.
+
+The plate at the top is drawn by `docs/assets/source/locks.py` (hand-inked style, deterministic).
 
 MIT licensed.

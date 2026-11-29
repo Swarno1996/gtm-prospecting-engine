@@ -52,12 +52,16 @@ def _code(file, node_name):
     return next(n for n in wf["nodes"] if n["name"] == node_name)["parameters"]["jsCode"]
 
 
-def _run_js(js, item):
+def _run_js(js, item, by_name=None):
+    """Run a Code node body. `item` is what reaches the node; `by_name` holds items of earlier
+    nodes that the code reads with $('Node name'), as n8n does."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
     harness = ("const $input = { first: () => ({ json: %s }) };\n"
-               "const out = (() => {\n%s\n})();\nconsole.log(JSON.stringify(out));") % (json.dumps(item), js)
+               "const __named = %s;\n"
+               "const $ = (n) => { if (!(n in __named)) throw new Error(`node '${n}' has not run`); return { first: () => ({ json: __named[n] }) }; };\n"
+               "const out = (() => {\n%s\n})();\nconsole.log(JSON.stringify(out));") % (json.dumps(item), json.dumps(by_name or {}), js)
     p = subprocess.run([node, "-e", harness], capture_output=True, text=True)
     return p.returncode, p.stdout, p.stderr
 
@@ -76,10 +80,15 @@ def test_summary_code_flags_zero_contacts():
 
 
 def test_dialfire_mapping_and_contract_guard():
+    # In the workflow the Config node sits between the webhook and this code and replaces the
+    # item, so the code must read the webhook by name. The input item here is Config's output.
     js = _code("02_dialfire_call_outcome.json", "Map Dialfire fields")
-    rc, out, _ = _run_js(js, {"body": {"crm_contact_id": "ct-1", "$status": "nicht_erreicht", "$call_id": "9"}})
-    assert rc == 0 and json.loads(out)[0]["json"]["outcome"] == "no_answer"
-    rc, _, err = _run_js(js, {"body": {"crm_contact_id": "ct-1", "$status": "something_new"}})
+    config_item = {"engineUrl": "http://localhost:8787", "alertEmail": "you@example.com"}
+    hook = {"body": {"crm_contact_id": "ct-1", "$status": "nicht_erreicht", "$call_id": "9"}}
+    rc, out, err = _run_js(js, config_item, {"Dialfire webhook": hook})
+    assert rc == 0, err
+    assert json.loads(out)[0]["json"]["outcome"] == "no_answer"
+    rc, _, err = _run_js(js, config_item, {"Dialfire webhook": {"body": {"crm_contact_id": "ct-1", "$status": "something_new"}}})
     assert rc != 0 and "contract broken" in err
 
 
